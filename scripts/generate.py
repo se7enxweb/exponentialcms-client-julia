@@ -257,6 +257,9 @@ class Julia:
             entry = self.contract.types[ir[1]]
             if entry[0] == "enum":
                 return "String"
+            if entry[0] == "alias":
+                # the type itself: an alias (Content) is defined after the structs that name it
+                return self.jl_type(entry[1])
             return self.type_name(ir[1])
         if kind == "list":
             return f"Vector{{{self.jl_type(ir[1])}}}"

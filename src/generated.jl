@@ -257,7 +257,7 @@ The schema `ContentPage` of the contract.
 
 # Fields
 
-- `items` (`items`): list of Content, always sent
+- `items` (`items`): list of ContentBase, always sent
 - `total` (`total`): integer, always sent
 - `limit` (`limit`): integer, always sent
 - `offset` (`offset`): integer, always sent
@@ -265,7 +265,7 @@ The schema `ContentPage` of the contract.
 - `links` (`links`): PageLinks, always sent
 """
 Base.@kwdef mutable struct ContentPage
-    items::Vector{Content} = Content[]
+    items::Vector{ContentBase} = ContentBase[]
     total::Int64 = 0
     limit::Int64 = 0
     offset::Int64 = 0
@@ -907,7 +907,7 @@ const OPERATIONS = Operation[
             Param(:lang, "lang", :query, false, :string, String[], nothing, nothing, "The translation to read (eng-GB); default: the siteaccess languages in order."),
             Param(:image_aliases, "imageAliases", :query, false, :string, String[], nothing, nothing, "Comma separated image aliases each image field lists (default rest.ini ImageAliases[])."),
             Param(:if_none_match, "If-None-Match", :header, false, :string, String[], nothing, nothing, "The ETag of an answer the client has: 304 when it is still current.")],
-        Content),
+        ContentBase),
     Operation("getContent", :get_content, "/content/{contentId}",
         "Content by its id.",
         Union{String,Symbol}["content", :content_id],
@@ -915,7 +915,7 @@ const OPERATIONS = Operation[
             Param(:lang, "lang", :query, false, :string, String[], nothing, nothing, "The translation to read (eng-GB); default: the siteaccess languages in order."),
             Param(:image_aliases, "imageAliases", :query, false, :string, String[], nothing, nothing, "Comma separated image aliases each image field lists (default rest.ini ImageAliases[])."),
             Param(:if_none_match, "If-None-Match", :header, false, :string, String[], nothing, nothing, "The ETag of an answer the client has: 304 when it is still current.")],
-        Content),
+        ContentBase),
     Operation("getLocation", :get_location, "/locations/{locationId}",
         "The content at a location.",
         Union{String,Symbol}["locations", :location_id],
@@ -923,7 +923,7 @@ const OPERATIONS = Operation[
             Param(:lang, "lang", :query, false, :string, String[], nothing, nothing, "The translation to read (eng-GB); default: the siteaccess languages in order."),
             Param(:image_aliases, "imageAliases", :query, false, :string, String[], nothing, nothing, "Comma separated image aliases each image field lists (default rest.ini ImageAliases[])."),
             Param(:if_none_match, "If-None-Match", :header, false, :string, String[], nothing, nothing, "The ETag of an answer the client has: 304 when it is still current.")],
-        Content),
+        ContentBase),
     Operation("listChildren", :list_children, "/locations/{locationId}/children",
         "The content below a location.",
         Union{String,Symbol}["locations", :location_id, "children"],
@@ -950,7 +950,7 @@ const OPERATIONS = Operation[
             Param(:lang, "lang", :query, false, :string, String[], nothing, nothing, "The translation to read (eng-GB); default: the siteaccess languages in order."),
             Param(:image_aliases, "imageAliases", :query, false, :string, String[], nothing, nothing, "Comma separated image aliases each image field lists (default rest.ini ImageAliases[])."),
             Param(:if_none_match, "If-None-Match", :header, false, :string, String[], nothing, nothing, "The ETag of an answer the client has: 304 when it is still current.")],
-        Content),
+        ContentBase),
     Operation("search", :search, "/search",
         "Search with the search engine of the site.",
         Union{String,Symbol}["search"],
@@ -1023,7 +1023,7 @@ function get_class_response(client::Client, identifier)
 end
 
 """
-    get_content_by_remote_id(client::Client, remote_id; lang, image_aliases, if_none_match) -> Content
+    get_content_by_remote_id(client::Client, remote_id; lang, image_aliases, if_none_match) -> ContentBase
 
 Content by its remote id.
 
@@ -1044,7 +1044,7 @@ function get_content_by_remote_id(client::Client, remote_id; lang=nothing, image
 end
 
 """
-    get_content_by_remote_id_response(client::Client, remote_id; lang, image_aliases, if_none_match) -> Response{Content}
+    get_content_by_remote_id_response(client::Client, remote_id; lang, image_aliases, if_none_match) -> Response{ContentBase}
 
 [`get_content_by_remote_id`](@ref) with the answer's status and headers ([`Response`](@ref)): on 304 (with
 `if_none_match`) its value is `nothing` and [`isnotmodified`](@ref) is true.
@@ -1054,7 +1054,7 @@ function get_content_by_remote_id_response(client::Client, remote_id; lang=nothi
 end
 
 """
-    get_content(client::Client, content_id; lang, image_aliases, if_none_match) -> Content
+    get_content(client::Client, content_id; lang, image_aliases, if_none_match) -> ContentBase
 
 Content by its id.
 
@@ -1075,7 +1075,7 @@ function get_content(client::Client, content_id; lang=nothing, image_aliases=not
 end
 
 """
-    get_content_response(client::Client, content_id; lang, image_aliases, if_none_match) -> Response{Content}
+    get_content_response(client::Client, content_id; lang, image_aliases, if_none_match) -> Response{ContentBase}
 
 [`get_content`](@ref) with the answer's status and headers ([`Response`](@ref)): on 304 (with
 `if_none_match`) its value is `nothing` and [`isnotmodified`](@ref) is true.
@@ -1085,7 +1085,7 @@ function get_content_response(client::Client, content_id; lang=nothing, image_al
 end
 
 """
-    get_location(client::Client, location_id; lang, image_aliases, if_none_match) -> Content
+    get_location(client::Client, location_id; lang, image_aliases, if_none_match) -> ContentBase
 
 The content at a location.
 
@@ -1106,7 +1106,7 @@ function get_location(client::Client, location_id; lang=nothing, image_aliases=n
 end
 
 """
-    get_location_response(client::Client, location_id; lang, image_aliases, if_none_match) -> Response{Content}
+    get_location_response(client::Client, location_id; lang, image_aliases, if_none_match) -> Response{ContentBase}
 
 [`get_location`](@ref) with the answer's status and headers ([`Response`](@ref)): on 304 (with
 `if_none_match`) its value is `nothing` and [`isnotmodified`](@ref) is true.
@@ -1177,7 +1177,7 @@ function get_open_api_document_response(client::Client)
 end
 
 """
-    resolve_path(client::Client, path; lang, image_aliases, if_none_match) -> Content
+    resolve_path(client::Client, path; lang, image_aliases, if_none_match) -> ContentBase
 
 The content at a URL alias of the site (/about/company).
 
@@ -1198,7 +1198,7 @@ function resolve_path(client::Client, path; lang=nothing, image_aliases=nothing,
 end
 
 """
-    resolve_path_response(client::Client, path; lang, image_aliases, if_none_match) -> Response{Content}
+    resolve_path_response(client::Client, path; lang, image_aliases, if_none_match) -> Response{ContentBase}
 
 [`resolve_path`](@ref) with the answer's status and headers ([`Response`](@ref)): on 304 (with
 `if_none_match`) its value is `nothing` and [`isnotmodified`](@ref) is true.
