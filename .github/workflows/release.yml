@@ -1,0 +1,61 @@
+name: Release
+
+# A tag v<version> on main whose version is the one of Project.toml (and of CLIENT_VERSION in src/ExponentialCMS.jl)
+# becomes a GitHub release with the source tarball and SHA256SUMS. The package reaches Julia's General registry
+# through a registration of the same commit (OWNER-CHECKLIST.md). A published version is never changed or replaced;
+# the next fix is the next version (0.0.9, 0.0.10).
+
+on:
+  push:
+    tags: ['v*']
+  # A tag whose push started no run: run it by hand
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'The existing tag v<version> to release'
+        required: true
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event.inputs.tag || github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          ref: ${{ github.event.inputs.tag || github.ref }}
+      - name: The tag is on main and is the version of Project.toml
+        run: |
+          tag="${{ github.event.inputs.tag || github.ref_name }}"
+          version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Project.toml)
+          if [ "$tag" != "v$version" ]; then echo "::error::the tag $tag is not v$version"; exit 1; fi
+          grep -q "^const CLIENT_VERSION = v\"$version\"$" src/ExponentialCMS.jl || { echo "::error::src/ExponentialCMS.jl is not version $version"; exit 1; }
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$(git rev-parse HEAD)" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+          { echo "TAG=$tag"; echo "VERSION=$version"; } >> "$GITHUB_ENV"
+      - uses: julia-actions/setup-julia@v2
+        with:
+          version: "1"
+      - uses: julia-actions/cache@v2
+      - uses: julia-actions/julia-buildpkg@v1
+      - uses: julia-actions/julia-runtest@v1
+      - name: The source tarball
+        run: |
+          mkdir -p dist
+          git archive --format=tar.gz --prefix="exponentialcms-client-julia-$VERSION/" -o "dist/exponentialcms-client-julia-$VERSION.tar.gz" HEAD
+          (cd dist && sha256sum * > SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub release with the tarball
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "the release $TAG exists; it is never changed"; exit 0; fi
+          notes=$(awk "/^## $VERSION\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gh release create "$TAG" --title "$TAG" --notes "$notes" dist/*

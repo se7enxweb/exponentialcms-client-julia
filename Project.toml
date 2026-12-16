@@ -1,0 +1,24 @@
+name = "ExponentialCMS"
+uuid = "6c0be62a-d152-4a0e-8fdd-3f725447738c"
+authors = ["7x <info@se7enx.com>"]
+version = "0.0.1"
+
+[deps]
+Dates = "ade2ca70-3891-5945-98fb-dc099432e06a"
+HTTP = "cd3eb016-35fb-5094-929b-558a96fad6f3"
+JSON3 = "0f8b85d8-7281-11e9-16c2-39a750bddbf1"
+StructTypes = "856f2bd8-1eba-4b0a-8007-ebc267875bd4"
+
+[compat]
+Dates = "1"
+HTTP = "1"
+JSON3 = "1"
+StructTypes = "1"
+Test = "1"
+julia = "1.10"
+
+[extras]
+Test = "8dfed614-e22c-5e08-85e1-65c5234e0b40"
+
+[targets]
+test = ["Test"]
