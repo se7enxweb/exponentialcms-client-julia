@@ -36,7 +36,7 @@ Signed in to GitHub as an owner of the se7enxweb organization:
 ## 2. Register 0.0.1
 
 1. Open the commit the tag `v0.0.1` points to:
-   <https://github.com/se7enxweb/exponentialcms-client-julia/commit/V001_SHA> (`git rev-list -n 1 v0.0.1`).
+   <https://github.com/se7enxweb/exponentialcms-client-julia/commit/9fe901413056f623203bc4e0281f94213fb94c1c> (`git rev-list -n 1 v0.0.1`).
 2. Add a comment on that commit (the comment box at the bottom of the page), exactly:
 
    ```text
