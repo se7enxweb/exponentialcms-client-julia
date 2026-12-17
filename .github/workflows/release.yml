@@ -45,8 +45,8 @@ jobs:
         with:
           version: "1"
       - uses: julia-actions/cache@v2
-      - uses: julia-actions/julia-buildpkg@v1
-      - uses: julia-actions/julia-runtest@v1
+      - name: The package tests (test/runtests.jl, environment test/Project.toml)
+        run: julia --color=yes --project -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
         with:
           force_latest_compatible_version: false
       - name: The source tarball
