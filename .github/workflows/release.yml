@@ -45,7 +45,7 @@ jobs:
         with:
           version: "1"
       - uses: julia-actions/cache@v2
-      - name: The package tests (test/runtests.jl, environment test/Project.toml)
+      - name: The package tests (test/runtests.jl)
         run: julia --color=yes --project -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
         with:
           force_latest_compatible_version: false
