@@ -44,10 +44,10 @@ jobs:
           version: ${{ matrix.julia }}
       - uses: julia-actions/cache@v2
       - uses: julia-actions/julia-buildpkg@v1
-      # The latest-compatible check looks every test dependency up in the registry, and Test is a standard library
-      - uses: julia-actions/julia-runtest@v1
-        with:
-          force_latest_compatible_version: false
+      # The tests in an environment of their own (the package, Test and the test dependencies); Pkg.test's sandbox
+      # answered "expected package Test to be registered" on these runners
+      - name: The package tests (test/runtests.jl)
+        run: julia --color=yes --check-bounds=yes -e 'using Pkg; Pkg.activate(temp=true); Pkg.develop(PackageSpec(path=pwd())); Pkg.add(["Test", "JSON3", "Dates"]); Pkg.status(); include("test/runtests.jl")'
 
   # The manual (Documenter), every docstring in it, every cross reference resolved.
   docs:

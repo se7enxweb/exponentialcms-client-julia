@@ -45,10 +45,9 @@ jobs:
         with:
           version: "1"
       - uses: julia-actions/cache@v2
+      # The tests in an environment of their own: the package, Test and the test dependencies (see ci.yml)
       - name: The package tests (test/runtests.jl)
-        run: julia --color=yes --project -e 'using Pkg; Pkg.instantiate(); Pkg.test()'
-        with:
-          force_latest_compatible_version: false
+        run: julia --color=yes --check-bounds=yes -e 'using Pkg; Pkg.activate(temp=true); Pkg.develop(PackageSpec(path=pwd())); Pkg.add(["Test", "JSON3", "Dates"]); Pkg.status(); include("test/runtests.jl")'
       - name: The source tarball
         run: |
           mkdir -p dist
