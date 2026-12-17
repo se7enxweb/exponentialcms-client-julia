@@ -42,13 +42,21 @@ try
 catch e
     e isa ApiError && isnotfound(e) && println("not there, or not readable")
 end
+
+moved = editorial_location_move(client, 59, EditorialLocationMoveRequest(new_parent_node_id=2))
+println(moved.status, " ", moved.node_id)
 ```
 
-- Every operation of the contract is a function: `list_classes`, `get_class`, `get_content`,
-  `get_content_by_remote_id`, `get_location`, `list_children`, `resolve_path`, `search`, `get_version`,
-  `get_open_api_document`. The required parameters are positional, in contract order; the optional ones are keyword
-  arguments by their snake_case name (`limit`, `offset`, `cursor`, `sort`, `order`, `class`, `depth`, `lang`,
-  `image_aliases`, `if_none_match` ...). Arguments are checked against the contract (types, enumerations, ranges)
+- Every operation of the contract is a function, GET, POST, PUT, PATCH and DELETE alike: `get_content`,
+  `list_children`, `search`, `resolve_path`, the editorial operations (`editorial_drafts_create`,
+  `editorial_drafts_publish`, `editorial_location_move` ...), the media and access operations and the rest of
+  `ExponentialCMS.OPERATIONS`. The required parameters are positional, in contract order, then the request body
+  when the operation requires one; the optional ones are keyword arguments by their snake_case name (`limit`,
+  `offset`, `cursor`, `sort`, `order`, `class`, `depth`, `lang`, `image_aliases`, `if_none_match` ..., and `body`
+  for an optional request body). A body is the struct of its schema (`EditorialLocationMoveRequest(new_parent_node_id=2)`;
+  fields that are `nothing` are not sent) or a `Dict` with the names of the API, sent as JSON; a list parameter is a
+  vector, sent comma separated. `resolve(client, "/about-us")` reads the content at a URL alias and sends it as
+  `urlAlias` and as `path`, so that kernels from before `urlAlias` answer too. Arguments are checked against the contract (types, enumerations, ranges)
   before anything is sent; a wrong one is an `ArgumentError`.
 - Answers are typed structs with snake_case fields: `Content`, `ContentPage`, `Location`, `ContentClass`,
   `Version`, `Problem` ... The fields of a content are keyed by the attribute identifier, as a `Dict{String,Any}`;
@@ -68,7 +76,7 @@ end
   `DataFrame(children_table(page))`.
 - The options of `Client`: `language`, `image_aliases` (a string or a vector), `token` (a personal API key
   `expk_...` or an OAuth2 access token; without one the requests run as the anonymous user), `user_agent`,
-  `timeout` (seconds, 30) and `transport`, a function `(method, url, headers, timeout) -> (status, headers, body)`
+  `timeout` (seconds, 30) and `transport`, a function `(method, url, headers, timeout[, body]) -> (status, headers, body)`
   in place of HTTP.jl (for tests, proxies, logging).
 - `ExponentialCMS.OPERATIONS`, `ExponentialCMS.SCHEMAS` and `ExponentialCMS.ENUMS` are the contract as data.
 
@@ -193,9 +201,9 @@ Every client, integration, library and tool with its registry, version and statu
 
 ## Versions
 
-The first version is 0.0.1 (`version` in Project.toml and `ExponentialCMS.CLIENT_VERSION`). A version is a tag
-`v<version>` on `main`; a published version is never changed or replaced. The supported Julia versions only grow in
-a new version.
+The first version was 0.0.1; the current one is `version` in Project.toml (`ExponentialCMS.CLIENT_VERSION`). A
+version is a tag `v<version>` on `main`; a published version is never changed or replaced. The supported Julia
+versions only grow in a new version.
 
 ## Licensing
 

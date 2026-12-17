@@ -8,15 +8,20 @@ const JSON_HEADERS = ["Content-Type" => "application/json"]
 
 fixture(name) = read(joinpath(@__DIR__, "fixtures", name))
 
-# A transport that records every request and answers with respond(url, headers) -> (status, headers, body).
+# A transport that records every request (url and headers; the methods and bodies apart) and answers with
+# respond(url, headers) -> (status, headers, body).
 mutable struct FakeTransport
     requests::Vector{Tuple{String,Vector{Pair{String,String}}}}
+    methods::Vector{String}
+    bodies::Vector{Union{Nothing,String}}
     respond::Function
 end
-FakeTransport(respond) = FakeTransport(Tuple{String,Vector{Pair{String,String}}}[], respond)
-function (t::FakeTransport)(method, url, headers, timeout)
-    @test method == "GET"
+FakeTransport(respond) = FakeTransport(Tuple{String,Vector{Pair{String,String}}}[], String[], Union{Nothing,String}[],
+                                       respond)
+function (t::FakeTransport)(method, url, headers, timeout, body=nothing)
     push!(t.requests, (url, headers))
+    push!(t.methods, method)
+    push!(t.bodies, body === nothing ? nothing : String(body))
     return t.respond(url, headers)
 end
 
@@ -26,7 +31,9 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
     @testset "the contract" begin
         source = JSON3.read(read(joinpath(@__DIR__, "..", "schema", "SOURCE.json"), String))
         @test ExponentialCMS.SCHEMA_HASH == source.schemaHash
-        @test length(ExponentialCMS.OPERATIONS) == 10
+        @test length(ExponentialCMS.OPERATIONS) == 48
+        @test ExponentialCMS.operation("editorialLocationMove").method == "POST"
+        @test ExponentialCMS.operation("editorialLocationMove").body_required
         for op in ExponentialCMS.OPERATIONS
             @test isdefined(ExponentialCMS, op.name)
             @test isdefined(ExponentialCMS, Symbol(op.name, :_response))
@@ -34,7 +41,7 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
         @test ExponentialCMS.operation("getContent").name == :get_content
         @test ExponentialCMS.SCHEMAS["Content"] === Content
         @test "not_found" in ExponentialCMS.ENUMS["ProblemCode"]
-        @test ExponentialCMS.USER_AGENT == "exponentialcms-client-julia/0.0.1"
+        @test ExponentialCMS.USER_AGENT == "exponentialcms-client-julia/0.0.2"
         @test_throws ArgumentError Client("ftp://example.com")
     end
 
@@ -86,8 +93,62 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
         client = Client(BASE; transport=t, language="eng-GB", image_aliases="small")
         get_content_by_remote_id(client, "a b/c")
         @test t.requests[1][1] == "$BASE/content/remote/a%20b%2Fc?lang=eng-GB&imageAliases=small"
-        resolve_path(client, "/About-us"; lang="ger-DE")
-        @test t.requests[2][1] == "$BASE/resolve?path=%2FAbout-us&lang=ger-DE&imageAliases=small"
+        resolve(client, "/About-us"; lang="ger-DE")
+        @test t.requests[2][1] == "$BASE/resolve?urlAlias=%2FAbout-us&path=%2FAbout-us&lang=ger-DE&imageAliases=small"
+        @test t.methods == ["GET", "GET"]
+        @test t.bodies == [nothing, nothing]
+    end
+
+    @testset "list parameters are sent comma separated" begin
+        t = FakeTransport((url, h) -> (200, JSON_HEADERS, Vector{UInt8}("{}")))
+        client = Client(BASE; transport=t)
+        access_check(client, ["content/read", "content/edit"])
+        access_capabilities(client, [2, 59])
+        @test t.requests[1][1] == "$BASE/access/check?functions=content%2Fread,content%2Fedit"
+        @test t.requests[2][1] == "$BASE/access/capabilities?nodeIds=2,59"
+        @test_throws ArgumentError access_capabilities(client, [2, "three"])
+        @test length(t.requests) == 2
+    end
+
+    @testset "a POST sends its body as JSON" begin
+        t = FakeTransport((url, h) -> (200, JSON_HEADERS,
+                                        Vector{UInt8}("{\"status\":\"DONE\",\"contentId\":57,\"nodeId\":59,\"version\":null}")))
+        client = Client(BASE; transport=t)
+        result = editorial_location_move(client, 59, EditorialLocationMoveRequest(new_parent_node_id=2))
+        @test result isa EditorialContentResult
+        @test result.status == "DONE"
+        @test result.node_id == 59
+        @test result.version === nothing
+        @test t.methods[1] == "POST"
+        @test t.requests[1][1] == "$BASE/editorial/locations/59/move"
+        @test sent(t.requests[1][2], "Content-Type") == "application/json"
+        @test t.bodies[1] == "{\"newParentNodeId\":2}"
+        editorial_location_move(client, 59, Dict("newParentNodeId" => 3))
+        @test JSON3.read(t.bodies[2]).newParentNodeId == 3
+        @test_throws MethodError editorial_location_move(client, 59)
+        @test_throws ArgumentError ExponentialCMS.request(client, :editorial_location_move; node_id=59)
+        @test length(t.requests) == 2
+    end
+
+    @testset "an optional body, and a problem answer to it" begin
+        t = FakeTransport((url, h) -> (403, ["Content-Type" => "application/problem+json"],
+                                        Vector{UInt8}("{\"type\":\"about:blank\",\"title\":\"Forbidden\",\"status\":403,\"code\":\"forbidden\"}")))
+        client = Client(BASE; transport=t)
+        e = try
+            editorial_location_remove(client, 59; body=EditorialLocationRemoveRequest(move_to_trash=false))
+            nothing
+        catch err
+            err
+        end
+        @test e isa ApiError
+        @test e.status == 403
+        @test e.code == "forbidden"
+        @test isunauthorized(e)
+        @test t.methods[1] == "DELETE"
+        @test t.bodies[1] == "{\"moveToTrash\":false}"
+        t2 = FakeTransport((url, h) -> (200, JSON_HEADERS, Vector{UInt8}("{}")))
+        editorial_lock_acquire(Client(BASE; transport=t2), 57; body=EditorialLockAcquireRequest())
+        @test t2.bodies[1] == "{}"
     end
 
     @testset "children with sort, order, classes, depth and the cursor" begin
@@ -263,6 +324,16 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
                 end
                 @test e isa ApiError && isnotfound(e) && e.request_id == "req-4711"
                 @test length(collect(Iterators.take(each_child(client, 2), 3))) == 3
+                @test resolve(client, "/about-us").id == 57
+                moved = editorial_location_move(client, 59, Dict("newParentNodeId" => 2))
+                @test moved.status == "DONE" && moved.node_id == 59
+                e = try
+                    editorial_location_move(client, 59, Dict("newParentNodeId" => 3))
+                    nothing
+                catch err
+                    err
+                end
+                @test e isa ApiError && e.status == 400 && e.code == "bad_request"
             finally
                 kill(server)
             end

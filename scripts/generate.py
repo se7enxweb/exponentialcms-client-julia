@@ -1,9 +1,11 @@
 #!/usr/bin/env python3
-"""Generates the Julia client from the kernel's core contract.
+"""Generates the Julia client from one of the kernel's contracts.
 
-Reads schema/exponential-core.openapi.json (OpenAPI 3.1) and writes src/generated.jl: the schema hash, a mutable
-struct for every object schema of the contract (snake_case fields, read from JSON with StructTypes by their wire
-names), every operation as data (its path, its parameters, the type of its answer) and two functions per operation
+Reads schema/exponential-$CONTRACT.openapi.json (OpenAPI 3.1; CONTRACT=core|extended, default core) and writes
+src/generated.jl: the schema hash, a mutable struct for every object schema of the contract (snake_case fields, read
+from and written to JSON with StructTypes by their wire names; the struct of a request body leaves out the fields
+that are nothing), every operation as data (its HTTP method, its path, its parameters, its request body, the type of
+its answer) and two functions per operation
 (name and name_response) that src/ExponentialCMS.jl runs. Never edit the generated file: change this generator and
 run scripts/generate.sh.
 
@@ -11,15 +13,30 @@ A construct of the contract this generator does not know is an error, never a gu
 starts using one, CI fails here and the generator learns it in the same pull request.
 """
 import json
+import os
 import pathlib
 import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-SCHEMA = ROOT / "schema" / "exponential-core.openapi.json"
+# CONTRACT=core|extended picks the document, as in scripts/sync-contract.sh (default core)
+CONTRACT = os.environ.get("CONTRACT", "core")
+if CONTRACT not in ("core", "extended"):
+    print(f"FAIL CONTRACT={CONTRACT}: use core or extended", file=sys.stderr)
+    sys.exit(1)
+SCHEMA_FILE = f"exponential-{CONTRACT}.openapi.json"
+SCHEMA = ROOT / "schema" / SCHEMA_FILE
 SOURCE = ROOT / "schema" / "SOURCE.json"
 TARGET = ROOT / "src" / "generated.jl"
-DOC_KEYS = {"description", "format", "minimum", "maximum", "deprecated", "example", "examples", "title", "default"}
+# Prose and validation keywords: the types do not check them (minimum and maximum of a parameter excepted), the API does
+DOC_KEYS = {"description", "format", "minimum", "maximum", "deprecated", "example", "examples", "title", "default",
+            "pattern", "minLength", "maxLength", "minItems", "maxItems", "uniqueItems", "exclusiveMinimum",
+            "exclusiveMaximum", "multipleOf"}
+METHODS = ("get", "post", "put", "patch", "delete")
+# Functions of src/ExponentialCMS.jl written by hand: an operation must not be named like one of them
+RESERVED = {"resolve", "request", "operation", "value", "each_child", "children_table", "datetime", "field",
+            "build_request", "param_text", "api_error", "header", "etag", "schema_hash", "request_id", "cache_tags",
+            "retry_after", "rate_limit_remaining", "schema_matches", "http_transport"}
 JULIA_KEYWORDS = {"baremodule", "begin", "break", "catch", "const", "continue", "do", "else", "elseif", "end",
                   "export", "false", "finally", "for", "function", "global", "if", "import", "let", "local", "macro",
                   "module", "public", "quote", "return", "struct", "true", "try", "using", "while"}
@@ -65,6 +82,7 @@ class Contract:
         components = document.get("components", {})
         self.schemas = components.get("schemas", {})
         self.parameters = components.get("parameters", {})
+        self.request_types = set()  # the inline schemas of request bodies: their structs leave out nothing fields
         for name, schema in self.schemas.items():
             self.component(name, schema)
         self.operations = [self.operation(path, method, op)
@@ -98,7 +116,8 @@ class Contract:
 
     def parse(self, schema, hint):
         """The type of a schema: ("integer"), ("number"), ("boolean"), ("string"), ("datetime"), ("ref", name),
-        ("enum", name), ("list", ir), ("map"), ("null", ir)."""
+        ("enum", name), ("list", ir), ("map"), ("any") (a JSON value as it is: a oneOf of several shapes, a list of
+        several types), ("null", ir)."""
         if "$ref" in schema:
             check_keys(schema, {"$ref"}, hint)
             return ("ref", self.ref_name(schema["$ref"]))
@@ -106,16 +125,18 @@ class Contract:
             check_keys(schema, {"oneOf"}, hint)
             options = schema["oneOf"]
             rest = [o for o in options if o != {"type": "null"}]
-            if len(options) != 2 or len(rest) != 1:
-                fail(f"{hint}: oneOf is supported as [X, null] only")
-            return ("null", self.parse(rest[0], hint))
+            if len(rest) == 1:
+                return ("null", self.parse(rest[0], hint))
+            # several shapes: the JSON value as it is
+            return ("null", ("any",)) if len(rest) < len(options) else ("any",)
         kind = schema.get("type")
         nullable = False
         if isinstance(kind, list):
             nullable = "null" in kind
             kinds = [k for k in kind if k != "null"]
             if len(kinds) != 1:
-                fail(f"{hint}: a type list is supported as [X] or [X, null] only")
+                # several types: the JSON value as it is
+                return ("null", ("any",)) if nullable else ("any",)
             kind = kinds[0]
         if "enum" in schema:
             check_keys(schema, {"type", "enum"}, hint)
@@ -135,14 +156,15 @@ class Contract:
             ir = ("list", self.parse(schema["items"], hint + "Item"))
         elif kind == "object":
             check_keys(schema, {"type", "properties", "required", "additionalProperties"}, hint)
-            if "properties" in schema:
-                if "additionalProperties" in schema and schema["additionalProperties"] is not False:
-                    fail(f"{hint}: properties with additionalProperties are not supported")
+            if schema.get("properties"):
+                # additionalProperties false, true or a schema: the struct has the named properties; more keys (a
+                # map of typed values next to them) are not kept
                 self.struct(hint, schema)
                 ir = ("ref", hint)
             else:
-                if schema.get("additionalProperties", True) is not True:
-                    fail(f"{hint}: only additionalProperties true is supported")
+                # no properties: a map, of any values (true, absent, false) or of typed values (a schema)
+                if not isinstance(schema.get("additionalProperties", True), (bool, dict)):
+                    fail(f"{hint}: additionalProperties is not supported as {schema['additionalProperties']!r}")
                 ir = ("map",)
         else:
             fail(f"{hint}: the type {kind!r} is not supported")
@@ -169,14 +191,21 @@ class Contract:
                 fail(f"unknown parameter {ref}")
             component = ref[len(prefix):]
             param = self.parameters[component]
-        check_keys(param, {"name", "in", "required", "schema"}, f"{op_name} parameter")
+        check_keys(param, {"name", "in", "required", "schema", "style", "explode"}, f"{op_name} parameter")
         where = param["in"]
         if where not in ("path", "query", "header"):
             fail(f"{op_name}: parameters in {where} are not supported")
         hint = component if component else op_name + pascal(param["name"])
         schema = param["schema"]
         ir = self.parse(schema, hint)
-        if ir[0] in ("list", "map", "null", "ref"):
+        if ir[0] == "list":
+            # style form, explode false: the values comma separated
+            if where != "query" or param.get("style", "form") != "form" or param.get("explode", True) is not False:
+                fail(f"{op_name}: the list parameter {param['name']} is supported as style form, explode false only")
+            if ir[1][0] not in ("integer", "number", "boolean", "string", "enum"):
+                fail(f"{op_name}: the list parameter {param['name']} has items that are not supported")
+            schema = schema["items"]
+        elif ir[0] in ("map", "null", "ref", "any"):
             fail(f"{op_name}: the parameter {param['name']} has a type that is not supported")
         return {"wire": param["name"], "name": snake(param["name"]), "in": where,
                 "required": where == "path" or param.get("required", False), "ir": ir,
@@ -184,14 +213,28 @@ class Contract:
                 "description": param.get("description")}
 
     def operation(self, path, method, op):
-        if method != "get":
-            fail(f"{method.upper()} {path}: only GET operations are supported")
-        check_keys(op, {"operationId", "tags", "summary", "parameters", "responses", "security"}, path)
+        if method not in METHODS:
+            fail(f"{method.upper()} {path}: the method is not supported")
+        check_keys(op, {"operationId", "tags", "summary", "parameters", "requestBody", "responses", "security"}, path)
         op_id = op.get("operationId") or fail(f"{path}: no operationId")
         params = [self.parameter(p, pascal(op_id)) for p in op.get("parameters", [])]
         names = [p["name"] for p in params]
-        if len(set(names)) != len(names):
-            fail(f"{op_id}: two parameters have the same Julia name")
+        if len(set(names)) != len(names) or "body" in names or "client" in names:
+            fail(f"{op_id}: two parameters have the same Julia name, or one is named body or client")
+        if snake(op_id) in RESERVED:
+            fail(f"{op_id}: the function {snake(op_id)} is written by hand in src/ExponentialCMS.jl")
+        body = None
+        if "requestBody" in op:
+            request = op["requestBody"]
+            check_keys(request, {"required", "content"}, f"{op_id} request body")
+            if set(request.get("content", {})) != {"application/json"}:
+                fail(f"{op_id}: the request body is supported as application/json only")
+            before = set(self.types)
+            body_ir = self.parse(request["content"]["application/json"]["schema"], pascal(op_id) + "Request")
+            self.request_types |= set(self.types) - before
+            if body_ir[0] not in ("ref", "map", "any"):
+                fail(f"{op_id}: the request body is supported as an object only")
+            body = {"ir": body_ir, "required": request.get("required", False)}
         ok = op["responses"].get("200") or fail(f"{op_id}: no 200 answer")
         content = ok.get("content", {}).get("application/json") or fail(f"{op_id}: the 200 answer is not JSON")
         result = self.parse(content["schema"], pascal(op_id) + "Result")
@@ -207,8 +250,8 @@ class Contract:
                 fail(f"{op_id}: the path segment {segment} is not supported")
             else:
                 segments.append(("literal", segment))
-        return {"id": op_id, "method": snake(op_id), "path": path, "summary": op.get("summary"),
-                "params": params, "result": result, "segments": segments}
+        return {"id": op_id, "method": snake(op_id), "http_method": method.upper(), "path": path,
+                "summary": op.get("summary"), "params": params, "body": body, "result": result, "segments": segments}
 
 
 def jl_string(text):
@@ -253,6 +296,8 @@ class Julia:
             return "String"
         if kind == "map":
             return "Dict{String,Any}"
+        if kind == "any":
+            return "Any"
         if kind == "ref":
             entry = self.contract.types[ir[1]]
             if entry[0] == "enum":
@@ -280,6 +325,8 @@ class Julia:
             return '""'
         if kind == "map":
             return "Dict{String,Any}()"
+        if kind == "any":
+            return "nothing"
         if kind == "list":
             return f"{self.jl_type(ir[1])}[]"
         if kind == "ref":
@@ -304,7 +351,7 @@ class Julia:
         if kind == "datetime":
             return "date and time (ISO 8601 text; see `ExponentialCMS.datetime`)"
         return {"integer": "integer", "number": "number", "boolean": "boolean", "string": "text",
-                "map": "JSON object"}[kind]
+                "map": "JSON object", "any": "JSON value"}[kind]
 
     def deps(self, ir, out):
         kind = ir[0]
@@ -366,17 +413,24 @@ class Julia:
             out.append(line)
         if len(set(n for n, _ in names)) != len(names):
             fail(f"{name}: two fields have the same Julia name")
+        request = name in self.contract.request_types
+        if request:
+            out.append("")
+            out.append("A request body: every field is `nothing` until it is set, and a field that is `nothing` is not "
+                       "sent (a `Dict` with the names of the API sends `nothing` as null).")
         out.append('"""')
         out.append(f"Base.@kwdef mutable struct {jname}")
         for field in fields:
             ir = field["ir"]
-            if field["required"] and ir[0] != "null":
+            if field["required"] and ir[0] != "null" and not request:
                 out.append(f"    {snake(field['wire'])}::{self.jl_type(ir)} = {self.default(ir)}")
             else:
                 inner = ir[1] if ir[0] == "null" else ir
                 out.append(f"    {snake(field['wire'])}::Union{{Nothing,{self.jl_type(inner)}}} = nothing")
         out.append("end")
         out.append(f"StructTypes.StructType(::Type{{{jname}}}) = StructTypes.Mutable()")
+        if request:
+            out.append(f"StructTypes.omitempties(::Type{{{jname}}}) = true")
         renamed = [(n, w) for n, w in names if n != w]
         if renamed:
             pairs = ", ".join(f"(:{n}, :{w})" for n, w in renamed)
@@ -386,6 +440,9 @@ class Julia:
 
     def param(self, p):
         ir = p["ir"]
+        is_list = ir[0] == "list"
+        if is_list:
+            ir = ir[1]
         kind = ir[0]
         values = "String[]"
         if kind == "enum":
@@ -395,17 +452,36 @@ class Julia:
         minimum = "nothing" if p["minimum"] is None else str(p["minimum"])
         maximum = "nothing" if p["maximum"] is None else str(p["maximum"])
         return (f"Param(:{p['name']}, {jl_string(p['wire'])}, :{p['in']}, {'true' if p['required'] else 'false'}, "
-                f":{kind}, {values}, {minimum}, {maximum}, {jl_string(p['description'] or '')})")
+                f":{kind}, {values}, {minimum}, {maximum}, {jl_string(p['description'] or '')}, "
+                f"{'true' if is_list else 'false'})")
+
+    def body_type(self, op):
+        """The type of a request body argument: its struct (or the type of its schema), or a Dict."""
+        ir = op["body"]["ir"]
+        if ir[0] == "ref" and self.contract.types[ir[1]][0] == "object":
+            return f"Union{{{self.type_name(ir[1])},AbstractDict}}"
+        return "Any"
 
     def function(self, index, op):
         required = [p for p in op["params"] if p["required"]]
         optional = [p for p in op["params"] if not p["required"]]
+        body = op["body"]
         result = self.jl_type(op["result"])
         positional = "".join(f", {p['name']}" for p in required)
-        kwargs = ", ".join(f"{p['name']}=nothing" for p in optional)
-        sig_kw = ("; " + ", ".join(p["name"] for p in optional)) if optional else ""
-        args = ", ".join([f":{p['name']} => {p['name']}" for p in op["params"]])
-        pass_kw = ("; " + ", ".join(f"{p['name']}={p['name']}" for p in optional)) if optional else ""
+        call_positional = positional
+        sig_positional = positional
+        kw_names = [p["name"] for p in optional]
+        if body and body["required"]:
+            positional += f", body::{self.body_type(op)}"
+            call_positional += ", body"
+            sig_positional += ", body"
+        elif body:
+            kw_names.append("body")
+        kwargs = ", ".join(f"{name}=nothing" for name in kw_names)
+        sig_kw = ("; " + ", ".join(kw_names)) if kw_names else ""
+        arg_names = [p["name"] for p in op["params"]] + (["body"] if body else [])
+        args = ", ".join(f":{name} => {name}" for name in arg_names)
+        pass_kw = ("; " + ", ".join(f"{name}={name}" for name in kw_names)) if kw_names else ""
         lines = []
         arg_doc = []
         for p in op["params"]:
@@ -420,11 +496,17 @@ class Julia:
                 text += ". " + doc_text(p["description"])
             text += f" (`{p['wire']}` in the {p['in']})"
             arg_doc.append(text)
+        if body:
+            kind = (f"a [`{self.type_name(body['ir'][1])}`](@ref) or a `Dict` with the names of the API"
+                    if body["ir"][0] == "ref" and self.contract.types[body["ir"][1]][0] == "object" else
+                    "a `Dict` with the names of the API")
+            arg_doc.append(f"- `body`{' (required)' if body['required'] else ''}: the request body, {kind}, sent as "
+                           "JSON")
         summary = doc_text(op["summary"] or op["id"])
         method = op["method"]
-        lines += ['"""', f"    {method}(client::Client{positional}{sig_kw}) -> {result}", "",
+        lines += ['"""', f"    {method}(client::Client{sig_positional}{sig_kw}) -> {result}", "",
                   summary, "",
-                  f"`GET {op['path']}` (operation `{op['id']}`). Throws [`ApiError`](@ref) for an error answer,",
+                  f"`{op['http_method']} {op['path']}` (operation `{op['id']}`). Throws [`ApiError`](@ref) for an error answer,",
                   "[`NotModified`](@ref) for 304 (with `if_none_match`), [`TransportError`](@ref) when there is no",
                   f"answer and `ArgumentError` for an argument the contract does not allow. [`{method}_response`](@ref)",
                   "answers the same with its status and headers."]
@@ -432,10 +514,10 @@ class Julia:
             lines += ["", "# Arguments", ""] + arg_doc
         lines += ['"""',
                   f"function {method}(client::Client{positional}{('; ' + kwargs) if kwargs else ''})",
-                  f"    return value({method}_response(client{positional}{pass_kw}))",
+                  f"    return value({method}_response(client{call_positional}{pass_kw}))",
                   "end", "",
                   '"""',
-                  f"    {method}_response(client::Client{positional}{sig_kw}) -> Response{{{result}}}", "",
+                  f"    {method}_response(client::Client{sig_positional}{sig_kw}) -> Response{{{result}}}", "",
                   f"[`{method}`](@ref) with the answer's status and headers ([`Response`](@ref)): on 304 (with",
                   "`if_none_match`) its value is `nothing` and [`isnotmodified`](@ref) is true.",
                   '"""',
@@ -447,7 +529,7 @@ class Julia:
 
 def generate(contract, source):
     jl = Julia(contract)
-    out = [f"# Generated by scripts/generate.py from schema/exponential-core.openapi.json (schema {source['schemaHash']}).",
+    out = [f"# Generated by scripts/generate.py from schema/{SCHEMA_FILE} (schema {source['schemaHash']}).",
            "# Do not edit: change the generator and run scripts/generate.sh.",
            "",
            '"""',
@@ -490,11 +572,17 @@ def generate(contract, source):
     for op in contract.operations:
         segs = ", ".join(jl_string(v) if k == "literal" else f":{v}" for k, v in op["segments"])
         params = ",\n            ".join(jl.param(p) for p in op["params"])
-        out.append(f"    Operation({jl_string(op['id'])}, :{op['method']}, {jl_string(op['path'])},")
+        out.append(f"    Operation({jl_string(op['id'])}, :{op['method']}, {jl_string(op['http_method'])}, "
+                   f"{jl_string(op['path'])},")
         out.append(f"        {jl_string(op['summary'] or op['id'])},")
         out.append(f"        Union{{String,Symbol}}[{segs}],")
         out.append(f"        Param[{params}],")
-        out.append(f"        {jl.jl_type(op['result'])}),")
+        body = op["body"]
+        body_type = "nothing"
+        if body:
+            body_type = (jl.type_name(body["ir"][1]) if body["ir"][0] == "ref"
+                         and contract.types[body["ir"][1]][0] == "object" else "Dict{String,Any}")
+        out.append(f"        {jl.jl_type(op['result'])}, {body_type}, {'true' if body and body['required'] else 'false'}),")
     out += ["]", ""]
     for index, op in enumerate(contract.operations, start=1):
         out += jl.function(index, op)

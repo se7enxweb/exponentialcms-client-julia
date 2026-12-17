@@ -12,8 +12,10 @@ for item in page.items
 end
 ```
 
-Every operation of the contract is a function (and a `_response` variant with the status and headers); every
-object schema is a struct ([`Content`](@ref), [`ContentPage`](@ref), [`Version`](@ref) ...). The generated part is
+Every operation of the contract is a function (and a `_response` variant with the status and headers), GET, POST,
+PUT, PATCH and DELETE alike; every object schema is a struct ([`Content`](@ref), [`ContentPage`](@ref),
+[`Version`](@ref) ...). A request body is the struct of its schema or a `Dict` with the names of the API, sent as
+JSON; a list parameter is a vector, sent comma separated. The generated part is
 `src/generated.jl`; never edit it.
 """
 module ExponentialCMS
@@ -25,10 +27,10 @@ using StructTypes
 
 export Client, ApiError, NotModified, TransportError
 export isnotfound, israte_limited, isunauthorized, isnotmodified
-export each_child, children_table, schema_matches
+export each_child, children_table, schema_matches, resolve
 
 """The version of this client."""
-const CLIENT_VERSION = v"0.0.1"
+const CLIENT_VERSION = v"0.0.2"
 
 """The User-Agent the client sends unless it is given another."""
 const USER_AGENT = "exponentialcms-client-julia/$(CLIENT_VERSION)"
@@ -41,7 +43,8 @@ const DEFAULT_TIMEOUT = 30
 
 A parameter of an operation: its Julia `name`, its `wire` name, where it goes (`location`: `:path`, `:query` or
 `:header`), whether it is `required`, its `kind` (`:integer`, `:number`, `:boolean`, `:string` or `:enum`), the
-allowed `values` of an enumeration, the `minimum` and `maximum` of an integer and its `description`.
+allowed `values` of an enumeration, the `minimum` and `maximum` of an integer, its `description` and whether it is a
+`list` of such values (sent comma separated).
 """
 struct Param
     name::Symbol
@@ -53,34 +56,41 @@ struct Param
     minimum::Union{Nothing,Int}
     maximum::Union{Nothing,Int}
     description::String
+    list::Bool
 end
 
 """
     Operation
 
-An operation of the contract: its `id` (operationId), the Julia function `name`, its `path`, `summary`, the path
-`segments` (a `String` is literal, a `Symbol` names a parameter), its `params` ([`Param`](@ref)) and the type of its
-answer (`result`).
+An operation of the contract: its `id` (operationId), the Julia function `name`, its HTTP `method`, its `path`,
+`summary`, the path `segments` (a `String` is literal, a `Symbol` names a parameter), its `params`
+([`Param`](@ref)), the type of its answer (`result`), the type of its request body (`body`, `nothing` without one)
+and whether the body is required.
 """
 struct Operation
     id::String
     name::Symbol
+    method::String
     path::String
     summary::String
     segments::Vector{Union{String,Symbol}}
     params::Vector{Param}
     result::Type
+    body::Union{Nothing,Type}
+    body_required::Bool
 end
 
 """
-    http_transport(method, url, headers, timeout) -> (status, headers, body)
+    http_transport(method, url, headers, timeout[, body]) -> (status, headers, body)
 
 The default transport: HTTP.jl, without retries and without turning an error status into an exception. A transport
 of your own (`Client(...; transport=f)`) takes the same arguments and answers the status (`Int`), the headers
-(`Vector{Pair{String,String}}`) and the body (`Vector{UInt8}`); it throws when there is no answer.
+(`Vector{Pair{String,String}}`) and the body (`Vector{UInt8}`); it throws when there is no answer. A request with a
+body (JSON text, with a `Content-Type` header) passes it as a fifth argument.
 """
-function http_transport(method::String, url::String, headers::Vector{Pair{String,String}}, timeout::Real)
-    response = HTTP.request(method, url, headers; status_exception=false, retry=false, redirect=true,
+function http_transport(method::String, url::String, headers::Vector{Pair{String,String}}, timeout::Real,
+                        body::AbstractString="")
+    response = HTTP.request(method, url, headers, body; status_exception=false, retry=false, redirect=true,
                             readtimeout=round(Int, timeout), connect_timeout=round(Int, timeout))
     return (Int(response.status), Pair{String,String}[String(k) => String(v) for (k, v) in response.headers],
             Vector{UInt8}(response.body))
@@ -279,6 +289,13 @@ end
 
 function param_text(op::Operation, param::Param, value)
     fail(message) = throw(ArgumentError("$(op.name): $(param.name) $message"))
+    if param.list
+        # style form, explode false: the values percent-encoded, comma separated (the answer is encoded already)
+        value isa AbstractVector && !isempty(value) || fail("must be a vector of values")
+        item = Param(param.name, param.wire, param.location, param.required, param.kind, param.values, param.minimum,
+                     param.maximum, param.description, false)
+        return join((escape(param_text(op, item, v)) for v in value), ",")
+    end
     if param.kind == :integer
         value isa Integer && !(value isa Bool) || fail("must be an integer")
         param.minimum !== nothing && value < param.minimum && fail("must be at least $(param.minimum)")
@@ -311,11 +328,13 @@ contract does not allow. Nothing is sent.
 """
 function build_request(client::Client, op::Operation, args::AbstractDict{Symbol})
     known = Set(p.name for p in op.params)
+    op.body === nothing || push!(known, :body)
     for key in keys(args)
         key in known || throw(ArgumentError("$(op.name): no parameter $key"))
     end
     values = Dict{Symbol,String}()
     for param in op.params
+        param.name == :body && continue
         value = get(args, param.name, nothing)
         value === nothing && param.name == :lang && (value = client.language)
         value === nothing && param.name == :image_aliases && (value = client.image_aliases)
@@ -334,7 +353,8 @@ function build_request(client::Client, op::Operation, args::AbstractDict{Symbol}
     for param in op.params
         haskey(values, param.name) || continue
         if param.location == :query
-            push!(query, escape(param.wire) * "=" * escape(values[param.name]))
+            text = param.list ? values[param.name] : escape(values[param.name])
+            push!(query, escape(param.wire) * "=" * text)
         elseif param.location == :header
             push!(headers, param.wire => values[param.name])
         end
@@ -373,8 +393,24 @@ with [`isnotmodified`](@ref).
 function request(client::Client, op::Operation, args::AbstractDict{Symbol})
     filtered = Dict{Symbol,Any}(k => v for (k, v) in args if v !== nothing)
     url, headers = build_request(client, op, filtered)
+    payload = nothing
+    if op.body !== nothing
+        given = get(filtered, :body, nothing)
+        if given === nothing
+            op.body_required && throw(ArgumentError("$(op.name): body is required"))
+        else
+            given isa AbstractDict || given isa op.body ||
+                throw(ArgumentError("$(op.name): body must be a $(op.body) or a Dict"))
+            payload = JSON3.write(given)
+            push!(headers, "Content-Type" => "application/json")
+        end
+    end
     status, response_headers, body = try
-        client.transport("GET", url, headers, client.timeout)
+        if payload === nothing
+            client.transport(op.method, url, headers, client.timeout)
+        else
+            client.transport(op.method, url, headers, client.timeout, payload)
+        end
     catch e
         throw(TransportError(op.id, e))
     end
@@ -393,6 +429,16 @@ end
 
 request(client::Client, name::Union{Symbol,AbstractString}; args...) =
     request(client, operation(name), Dict{Symbol,Any}(args))
+
+"""
+    resolve(client, url_alias; options...) -> Content
+
+The content at a URL alias (`"/about-us"`; `"/"` is the root of the siteaccess), with the keyword arguments of
+[`resolve_path`](@ref). The alias is sent as `urlAlias` and as `path`: a current kernel takes `urlAlias` when both
+are there, and an older one, which asks for `path`, still answers.
+"""
+resolve(client::Client, url_alias::AbstractString; options...) =
+    resolve_path(client; options..., url_alias=url_alias, path=url_alias)
 
 """
     value(response::Response)
@@ -488,6 +534,6 @@ end
 
 A field of a content by its attribute identifier (`content.fields[name]`), `nothing` when it is not there or null.
 """
-field(content::ContentBase, name::AbstractString) = get(content.fields, name, nothing)
+field(content::Union{Content,ContentBase}, name::AbstractString) = get(content.fields, name, nothing)
 
 end # module

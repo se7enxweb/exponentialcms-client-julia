@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.0.2
+
+- Updated: The client is generated from the kernel's core contract `share/api/exponential-core.openapi.json`
+  (schema `32822b8b68a6`, published by se7enxweb/exponential since `d867300022`, before `da5fb4df49c5`), the read API with the editorial, media and access feature sets. The scripts take
+  `CONTRACT=core|extended` (default core).
+- Added: The operations of the editorial, media and access feature sets: drafts, versions, diff, locks, locations,
+  translations, approval, scheduling, preview tokens, uploads, image aliases and focal points, access checks.
+- Updated: `GET /resolve` takes `urlAlias`; `path` is deprecated and still accepted.
+- Updated: `Content` is one object schema instead of an `allOf`, every cacheable GET takes `If-None-Match`, and eztags
+  fields carry `<field>_tags`.
+- Added: Every operation of the contract is a function, POST, PUT, PATCH and DELETE too: `Operation` carries the HTTP method and the request body; a required body is the argument after the parameters, an optional one the keyword `body`; a body is the generated struct of its schema (its `nothing` fields are left out) or a `Dict`, sent as `application/json`. A transport of your own gets the body as a fifth argument.
+- Added: List parameters (`style: form, explode: false`) take a vector and are sent comma separated; a `oneOf` of several shapes or a list of several types is `Any`; validation keywords are read and left to the API.
+- Added: `resolve(client, alias)` sends the alias as `urlAlias` and as `path`, which kernels from before `urlAlias` require; the stand-in server of the integration tests expects both, and answers a POST with a body.
+- Updated: `Content` is its own struct (no longer an alias of `ContentBase`). Version 0.0.2 in Project.toml and `CLIENT_VERSION`. The Contract workflow authenticates the kernel API call with the workflow token, and a run dispatched on a branch commits the regenerated client to that branch.
+
 ## 0.0.1
 
 - Added: The Julia client of the content REST API `/api/content/v1`, generated from the kernel's core contract
