@@ -7,3 +7,4 @@
 *.jl.cov
 *.jl.*.cov
 *.jl.mem
+/test/Manifest*.toml
