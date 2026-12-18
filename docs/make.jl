@@ -8,5 +8,5 @@ makedocs(;
     modules=[ExponentialCMS],
     repo=Remotes.GitHub("se7enxweb", "exponentialcms-client-julia"),
     format=Documenter.HTML(; prettyurls=get(ENV, "CI", nothing) == "true"),
-    pages=["Home" => "index.md", "Reference" => "reference.md"],
+    pages=["Home" => "index.md", "Reference" => "reference.md", "Types" => "types.md", "Operations" => "operations.md"],
 )

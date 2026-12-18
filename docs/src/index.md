@@ -21,10 +21,14 @@ content = get_content(client, 57)
 ExponentialCMS.field(content, "title")
 ```
 
-- Every operation of the contract is a function: [`list_classes`](@ref), [`get_class`](@ref),
-  [`get_content`](@ref), [`get_content_by_remote_id`](@ref), [`get_location`](@ref), [`list_children`](@ref),
-  [`resolve_path`](@ref), [`search`](@ref), [`get_version`](@ref), [`get_open_api_document`](@ref). Required
-  parameters are positional; the optional ones are keyword arguments by their snake_case name. Each has a
+- Every operation of the contract is a function, GET, POST, PUT, PATCH and DELETE alike: [`list_classes`](@ref),
+  [`get_class`](@ref), [`get_content`](@ref), [`get_content_by_remote_id`](@ref), [`get_location`](@ref),
+  [`list_children`](@ref), [`resolve_path`](@ref), [`search`](@ref), [`get_version`](@ref),
+  [`get_open_api_document`](@ref), [`editorial_location_move`](@ref) and the other editorial, media and access
+  operations. Required parameters are positional, then the request body when the operation requires one; the
+  optional ones are keyword arguments by their snake_case name (`body` for an optional request body). A body is
+  the struct of its schema or a `Dict`, sent as JSON. [`resolve`](@ref) sends a URL alias as `urlAlias` and as
+  `path`, so that kernels from before `urlAlias` answer too. Each has a
   `_response` variant that answers a [`Response`](@ref) with the status and the headers ([`ResponseMeta`](@ref)).
 - Answers are typed: [`Content`](@ref), [`ContentPage`](@ref), [`ContentClass`](@ref), [`Version`](@ref) ...;
   the fields of a content (their shape depends on its class) are a `Dict{String,Any}`.
