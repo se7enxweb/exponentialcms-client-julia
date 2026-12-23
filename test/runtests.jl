@@ -31,7 +31,9 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
     @testset "the contract" begin
         source = JSON3.read(read(joinpath(@__DIR__, "..", "schema", "SOURCE.json"), String))
         @test ExponentialCMS.SCHEMA_HASH == source.schemaHash
-        @test length(ExponentialCMS.OPERATIONS) == 48
+        contract = JSON3.read(read(joinpath(@__DIR__, "..", "schema", "exponential-core.openapi.json"), String))
+        methods = ("get", "put", "post", "delete", "patch", "head", "options")
+        @test length(ExponentialCMS.OPERATIONS) == sum(count(m -> String(m) in methods, keys(item)) for item in values(contract.paths))
         @test ExponentialCMS.operation("editorialLocationMove").method == "POST"
         @test ExponentialCMS.operation("editorialLocationMove").body_required
         for op in ExponentialCMS.OPERATIONS
