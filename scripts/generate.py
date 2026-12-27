@@ -365,7 +365,8 @@ class Julia:
             self.deps(ir[1], out)
 
     def ordered(self):
-        """The object schemas, each after the ones its fields name (a cycle is an error)."""
+        """The object schemas, each after the ones its fields name. A schema may hold a list of itself or itself or null
+        (a mutable struct may name itself); any other cycle is an error."""
         objects = sorted(n for n, e in self.contract.types.items() if e[0] == "object")
         done, order, visiting = set(), [], set()
 
@@ -377,7 +378,11 @@ class Julia:
             visiting.add(name)
             needs = set()
             for field in self.contract.types[name][1]:
-                self.deps(field["ir"], needs)
+                own = set()
+                self.deps(field["ir"], own)
+                if name in own and field["ir"][0] not in ("list", "null"):
+                    fail(f"{name}: the schema always contains itself")
+                needs |= own - {name}
             for need in sorted(needs):
                 visit(need)
             visiting.discard(name)
