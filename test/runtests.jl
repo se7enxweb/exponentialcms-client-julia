@@ -90,6 +90,23 @@ sent(headers, name) = (i = findfirst(p -> lowercase(first(p)) == lowercase(name)
         @test ExponentialCMS.field(content, "rating") == 4.5
     end
 
+    @testset "custom tags with tags in them" begin
+        stored = JSON3.read(fixture("content.json")).fields.intro
+        intro = JSON3.read(JSON3.write(stored), RichText)
+        @test length(intro.custom_tags) == 1
+        factbox = intro.custom_tags[1]
+        @test factbox isa RichTextCustomTag
+        @test factbox.name == "factbox"
+        @test factbox.attributes[1].value == "Facts"
+        @test factbox.attributes[2].value === nothing
+        @test factbox.children isa Vector{RichTextCustomTag}
+        @test factbox.children[1].name == "quote"
+        @test factbox.children[1].text == "Said"
+        @test factbox.children[1].children[1].name == "sub"
+        @test isempty(factbox.children[1].children[1].children)
+        @test JSON3.read(JSON3.write(intro)) == stored
+    end
+
     @testset "the client's language and aliases are the defaults" begin
         t = FakeTransport((url, h) -> (200, JSON_HEADERS, fixture("content.json")))
         client = Client(BASE; transport=t, language="eng-GB", image_aliases="small")
